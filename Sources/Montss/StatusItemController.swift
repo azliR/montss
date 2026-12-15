@@ -1,13 +1,17 @@
 import AppKit
 import MontssCore
+import SwiftUI
 
-/// Owns the menu bar item: samples every 2 s and renders "CPU n% · RAM n%" colored by memory pressure.
+/// Owns the menu bar item: samples every 2 s, renders "CPU n% · RAM n%" colored by memory pressure,
+/// and toggles the process list popover on click.
 @MainActor
-final class StatusItemController {
+final class StatusItemController: NSObject, NSPopoverDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let sampler = SystemSampler()
     private let settings = MontssSettings()
     private let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    private let processModel = ProcessListModel()
+    private var popover: NSPopover?
     private var timer: DispatchSourceTimer?
     private var lastDrawn: DrawnState?
 
@@ -23,13 +27,32 @@ final class StatusItemController {
         self.timer = timer
     }
 
-    /// Click behavior. Phase 2 replaces the menu with a popover here.
+    /// Click behavior: the status item toggles a transient popover with the live process list.
     private func configureInteraction() {
-        let menu = NSMenu()
-        let quit = NSMenuItem(title: "Quit Montss", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        quit.keyEquivalentModifierMask = .command
-        menu.addItem(quit)
-        statusItem.menu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePopover(_:))
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: ProcessListView(model: processModel))
+        popover.delegate = self
+        self.popover = popover
+    }
+
+    @objc private func togglePopover(_ sender: Any?) {
+        guard let popover, let button = statusItem.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            processModel.start()
+            NSApp.activate()
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            processModel.stop()
+        }
     }
 
     private func tick() {
