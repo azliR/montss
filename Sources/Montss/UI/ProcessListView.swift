@@ -4,10 +4,16 @@ import SwiftUI
 
 struct ProcessListView: View {
     @Bindable var model: ProcessListModel
+    let monitor: RunawayMonitor
+    let openSettings: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            if !monitor.flagged.isEmpty || monitor.docker != .idle {
+                RunawaySection(monitor: monitor, onShow: { pid in model.query = String(pid) })
+                Divider()
+            }
             searchField
             columnHeader
             Divider()
@@ -101,10 +107,17 @@ struct ProcessListView: View {
             .background(Color.red.opacity(0.08))
         } else {
             HStack(spacing: 8) {
-                Text(row.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    if monitor.flagged.contains(where: { $0.pid == row.pid }) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .help("Runaway: high CPU for several minutes")
+                    }
+                    Text(row.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Text(String(row.pid))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -138,11 +151,28 @@ struct ProcessListView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer()
+            if !monitor.zombieList.isEmpty {
+                let n = monitor.zombieList.count
+                Text(verbatim: "\(n) zombie\(n == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(zombieHelp)
+            }
+            Button("Settings…") {
+                openSettings()
+            }
+            .keyboardShortcut(",")
             Button("Quit Montss") {
                 NSApp.terminate(nil)
             }
             .keyboardShortcut("q")
         }
         .padding(12)
+    }
+
+    private var zombieHelp: String {
+        monitor.zombieList
+            .map { "\($0.name) (\($0.pid)), parent \($0.parentName ?? "?") (\($0.ppid))" }
+            .joined(separator: "\n")
     }
 }

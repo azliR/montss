@@ -1,8 +1,13 @@
 public struct MontssSettings: Sendable, Equatable {
     public var pressureThresholdPercent: Double = 80
+    /// Per-core scale, same as ProcessSample.cpuPercent.
+    public var runawayCPUPercent: Double = 90
+    public var runawayMinutes: Double = 5
 
-    public init(pressureThresholdPercent: Double = 80) {
+    public init(pressureThresholdPercent: Double = 80, runawayCPUPercent: Double = 90, runawayMinutes: Double = 5) {
         self.pressureThresholdPercent = pressureThresholdPercent
+        self.runawayCPUPercent = runawayCPUPercent
+        self.runawayMinutes = runawayMinutes
     }
 }
 

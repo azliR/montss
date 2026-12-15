@@ -8,12 +8,23 @@ import SwiftUI
 final class StatusItemController: NSObject, NSPopoverDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let sampler = SystemSampler()
-    private let settings = MontssSettings()
+    let settingsStore: SettingsStore
+    let notifier: Notifier
+    let monitor: RunawayMonitor
     private let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
     private let processModel = ProcessListModel()
+    private lazy var settingsWindow = SettingsWindowController(store: settingsStore, notifier: notifier)
+    private var pressurePolicy = PressureAlertPolicy()
     private var popover: NSPopover?
     private var timer: DispatchSourceTimer?
     private var lastDrawn: DrawnState?
+
+    init(settings: SettingsStore, notifier: Notifier, monitor: RunawayMonitor) {
+        settingsStore = settings
+        self.notifier = notifier
+        self.monitor = monitor
+        super.init()
+    }
 
     func start() {
         configureInteraction()
@@ -33,7 +44,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         statusItem.button?.action = #selector(togglePopover(_:))
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: ProcessListView(model: processModel))
+        popover.contentViewController = NSHostingController(
+            rootView: ProcessListView(
+                model: processModel,
+                monitor: monitor,
+                openSettings: { [weak self] in self?.showSettings() }
+            )
+        )
         popover.delegate = self
         self.popover = popover
     }
@@ -55,9 +72,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
+    private func showSettings() {
+        popover?.performClose(nil)
+        settingsWindow.show()
+    }
+
     private func tick() {
         let snapshot = sampler.sample()
-        let tier = alertTier(snapshot, thresholdPercent: settings.pressureThresholdPercent)
+        let tier = alertTier(snapshot, thresholdPercent: settingsStore.settings.pressureThresholdPercent)
+        if pressurePolicy.shouldNotify(tier: tier, now: Date()) {
+            notifier.postPressure(pressurePercent: snapshot.pressurePercent)
+        }
         let next = DrawnState(snapshot, tier: tier)
         // Each title change makes AppKit re-snapshot the status item (~20 ms), so skip small jitter.
         guard shouldRedraw(last: lastDrawn, next: next) else { return }
