@@ -22,6 +22,8 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}" BUILD_NUMBER="${GITHUB_RUN_NUMBER}" UNIVERSAL=1 ./scripts/build-app.sh
           lipo -archs build/Montss.app/Contents/MacOS/Montss
+      - name: Smoke test (app stays up for 15 s)
+        run: ./scripts/smoke-test.sh build/Montss.app
       - name: Package
         run: |
           zip="Montss-${GITHUB_REF_NAME}.zip"

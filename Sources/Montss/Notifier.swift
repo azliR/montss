@@ -10,21 +10,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private(set) var authorizationDenied = false
     @ObservationIgnored private nonisolated let logger = Logger(subsystem: "local.montss", category: "notifications")
 
+    /// Uses the async API: the SDK calls completion handlers on a background queue, and a closure written here
+    /// would be inferred @MainActor under SDKs without @Sendable annotations, which traps at runtime.
     func start() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
-            Task { @MainActor in
-                guard let self else { return }
-                if let error {
-                    self.logger.error(
-                        "Notification authorization failed: \(String(describing: error), privacy: .public)"
-                    )
-                    self.authorizationDenied = true
-                } else if !granted {
-                    self.logger.error("Notification authorization was not granted")
-                    self.authorizationDenied = true
+        Task {
+            do {
+                if try await !center.requestAuthorization(options: [.alert, .sound]) {
+                    logger.error("Notification authorization was not granted")
+                    authorizationDenied = true
                 }
+            } catch {
+                logger.error("Notification authorization failed: \(String(describing: error), privacy: .public)")
+                authorizationDenied = true
             }
         }
     }
@@ -69,14 +68,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = body
         content.sound = .default
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        let logger = self.logger
-        UNUserNotificationCenter.current().add(request) { error in
-            if let error {
+        Task {
+            do {
+                try await UNUserNotificationCenter.current().add(request)
+                logger.notice("Posted notification \(identifier, privacy: .public)")
+            } catch {
                 logger.error(
                     "Failed to post notification \(identifier, privacy: .public): \(String(describing: error), privacy: .public)"
                 )
-            } else {
-                logger.notice("Posted notification \(identifier, privacy: .public)")
             }
         }
     }

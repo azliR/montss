@@ -20,3 +20,12 @@ jobs:
         run: swift build
       - name: Test
         run: swift test
+      - name: Build universal app
+        run: UNIVERSAL=1 ./scripts/build-app.sh
+      - name: Smoke test (app stays up for 15 s)
+        run: ./scripts/smoke-test.sh build/Montss.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Montss-${{ github.sha }}
+          path: build/Montss.app
+          retention-days: 14
