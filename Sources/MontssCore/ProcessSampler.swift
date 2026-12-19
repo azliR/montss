@@ -78,10 +78,7 @@ public final class ProcessSampler {
 
     /// Full executable path, or nil when the process is gone or not readable.
     public func executablePath(pid: pid_t) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return nil }
-        return String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        readExecutablePath(pid: pid)
     }
 
     private func listAllPIDs() -> [pid_t] {

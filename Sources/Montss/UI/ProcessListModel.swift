@@ -15,6 +15,19 @@ final class ProcessScanner: @unchecked Sendable {
     }
 }
 
+private struct LaunchKey: Hashable {
+    let pid: pid_t
+    let startTime: Date?
+}
+
+struct ProcessDetail: Equatable {
+    let sample: ProcessSample
+    let launch: ProcessLaunchInfo
+    let parentName: String?
+    let childCount: Int
+    let exited: Bool
+}
+
 @MainActor
 @Observable
 final class ProcessListModel {
@@ -22,11 +35,17 @@ final class ProcessListModel {
     var query = "" { didSet { recompute() } }
     var confirmingPID: pid_t?
     private(set) var rows: [ProcessSample] = []
+    /// "folder · args" under generic runtimes (bun, node, python…), keyed by pid.
+    private(set) var hints: [pid_t: String] = [:]
+    /// The process whose detail page is open; nil shows the list.
+    private(set) var detail: ProcessDetail?
     private(set) var totalCount = 0
     private(set) var statusMessage: String?
     let currentUID = getuid()
     let ownPID = getpid()
     @ObservationIgnored private var all: [ProcessSample] = []
+    /// Launch info never changes for a process, so it is read once per (pid, start time).
+    @ObservationIgnored private var launchCache: [LaunchKey: ProcessLaunchInfo] = [:]
     @ObservationIgnored private var scanner: ProcessScanner?
     @ObservationIgnored private var timer: DispatchSourceTimer?
     static let rowLimit = 50
@@ -58,6 +77,23 @@ final class ProcessListModel {
         rows = []
         totalCount = 0
         confirmingPID = nil
+        hints = [:]
+        launchCache = [:]
+        detail = nil
+    }
+
+    func showDetail(_ row: ProcessSample) {
+        confirmingPID = nil
+        detail = makeDetail(for: row, exited: false)
+    }
+
+    func showParent() {
+        guard let ppid = detail?.sample.ppid, let parent = all.first(where: { $0.pid == ppid }) else { return }
+        showDetail(parent)
+    }
+
+    func closeDetail() {
+        detail = nil
     }
 
     func canQuit(_ row: ProcessSample) -> Bool {
@@ -66,6 +102,7 @@ final class ProcessListModel {
 
     func forceQuit(_ row: ProcessSample) {
         confirmingPID = nil
+        if detail?.sample.pid == row.pid { detail = nil }
         Task {
             let outcome = await ForceQuitter.forceQuit(row)
             statusMessage = message(for: outcome, name: row.name)
@@ -81,11 +118,50 @@ final class ProcessListModel {
         guard timer != nil else { return }
         all = samples
         totalCount = samples.count
+        let live = Set(samples.map { LaunchKey(pid: $0.pid, startTime: $0.startTime) })
+        launchCache = launchCache.filter { live.contains($0.key) }
         recompute()
+        refreshDetail()
     }
 
     private func recompute() {
         rows = rankProcesses(all, sort: sort, query: query, limit: Self.rowLimit)
+        var hints: [pid_t: String] = [:]
+        for row in rows where row.uid == currentUID && isGenericRuntime(row.name) {
+            let info = launchInfo(for: row)
+            if let args = info.arguments,
+                let hint = commandHint(arguments: args, workingDirectory: info.workingDirectory)
+            {
+                hints[row.pid] = hint
+            }
+        }
+        if hints != self.hints { self.hints = hints }
+    }
+
+    private func launchInfo(for row: ProcessSample) -> ProcessLaunchInfo {
+        let key = LaunchKey(pid: row.pid, startTime: row.startTime)
+        if let cached = launchCache[key] { return cached }
+        let info = readLaunchInfo(pid: row.pid)
+        launchCache[key] = info
+        return info
+    }
+
+    /// Keeps the open detail page live; a process that exited (or whose pid was reused) stays shown as exited.
+    private func refreshDetail() {
+        guard let detail, !detail.exited else { return }
+        let current = all.first { $0.pid == detail.sample.pid && $0.startTime == detail.sample.startTime }
+        self.detail = makeDetail(for: current ?? detail.sample, exited: current == nil)
+    }
+
+    private func makeDetail(for row: ProcessSample, exited: Bool) -> ProcessDetail {
+        let parent = all.first { $0.pid == row.ppid }
+        return ProcessDetail(
+            sample: row,
+            launch: launchInfo(for: row),
+            parentName: parent?.name,
+            childCount: all.lazy.filter { $0.ppid == row.pid }.count,
+            exited: exited
+        )
     }
 
     private func message(for outcome: KillOutcome, name: String) -> String {

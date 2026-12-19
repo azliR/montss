@@ -6,8 +6,26 @@ struct ProcessListView: View {
     @Bindable var model: ProcessListModel
     let monitor: RunawayMonitor
     let openSettings: () -> Void
+    @State private var hoveredPID: pid_t?
 
     var body: some View {
+        Group {
+            if let detail = model.detail {
+                ProcessDetailView(
+                    detail: detail,
+                    canQuit: model.canQuit(detail.sample),
+                    onBack: { model.closeDetail() },
+                    onShowParent: { model.showParent() },
+                    onForceQuit: { model.forceQuit(detail.sample) }
+                )
+            } else {
+                list
+            }
+        }
+        .frame(width: 420, height: 520)
+    }
+
+    private var list: some View {
         VStack(spacing: 0) {
             header
             if !monitor.flagged.isEmpty || monitor.docker != .idle {
@@ -21,7 +39,13 @@ struct ProcessListView: View {
             Divider()
             footer
         }
-        .frame(width: 420, height: 520)
+    }
+
+    /// A legacy (always visible) scroller narrows the rows but not the header above the scroll view;
+    /// pad the header by the same width so the columns line up.
+    private var scrollerInset: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     }
 
     private var header: some View {
@@ -63,7 +87,8 @@ struct ProcessListView: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, 12 + scrollerInset)
         .padding(.vertical, 4)
     }
 
@@ -113,9 +138,18 @@ struct ProcessListView: View {
                             .foregroundStyle(.orange)
                             .help("Runaway: high CPU for several minutes")
                     }
-                    Text(row.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let hint = model.hints[row.pid] {
+                            Text(hint)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text(String(row.pid))
@@ -141,6 +175,20 @@ struct ProcessListView: View {
             .font(.system(size: 12))
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
+            .background(hoveredPID == row.pid ? Color.primary.opacity(0.07) : Color.clear)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside {
+                    hoveredPID = row.pid
+                } else if hoveredPID == row.pid {
+                    hoveredPID = nil
+                }
+            }
+            .onTapGesture { model.showDetail(row) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(row.name)
+            .accessibilityAction(named: "Show details") { model.showDetail(row) }
+            .help("Show details")
         }
     }
 
