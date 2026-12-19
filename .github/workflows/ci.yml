@@ -24,8 +24,11 @@ jobs:
         run: UNIVERSAL=1 ./scripts/build-app.sh
       - name: Smoke test (app stays up for 15 s)
         run: ./scripts/smoke-test.sh build/Montss.app
+      - name: Package
+        # ditto keeps the executable bit and signature that a plain artifact upload of the .app would drop.
+        run: ditto -c -k --sequesterRsrc --keepParent build/Montss.app build/Montss.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Montss-${{ github.sha }}
-          path: build/Montss.app
+          path: build/Montss.zip
           retention-days: 14
