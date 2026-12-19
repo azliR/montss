@@ -111,9 +111,58 @@ struct DockerInspectorTests {
     @Test func runCommandTimesOut() {
         let started = Date()
         #expect(throws: DockerError.timeout(seconds: 0.5)) {
-            try runCommand(executable: "/bin/sh", arguments: ["-c", "exec /bin/cat"], environment: nil, timeout: 0.5)
+            try runCommand(
+                executable: "/bin/sh", arguments: ["-c", "exec /bin/sleep 30"], environment: nil, timeout: 0.5)
         }
         #expect(Date().timeIntervalSince(started) < 5)
+    }
+
+    @Test func runCommandKillsWhenTermIgnored() {
+        let started = Date()
+        #expect(throws: DockerError.timeout(seconds: 0.5)) {
+            try runCommand(
+                executable: "/bin/sh",
+                arguments: ["-c", "trap '' TERM; /bin/sleep 30; true"],
+                environment: nil,
+                timeout: 0.5
+            )
+        }
+        #expect(Date().timeIntervalSince(started) < 8)
+    }
+
+    @Test func runCommandReadsLargeOutputOnBothStreams() throws {
+        let script = "i=0; while [ $i -lt 20000 ]; do echo out$i; echo err$i >&2; i=$((i+1)); done"
+        let result = try runCommand(executable: "/bin/sh", arguments: ["-c", script], environment: nil, timeout: 20)
+        #expect(result.status == 0)
+        #expect(result.stdout.split(separator: "\n").count == 20000)
+        #expect(result.stderr.split(separator: "\n").count == 20000)
+    }
+
+    @Test func runCommandPassesEnvironment() throws {
+        let result = try runCommand(
+            executable: "/bin/sh",
+            arguments: ["-c", "printf %s \"$MONTSS_TEST\""],
+            environment: ["MONTSS_TEST": "hi there"],
+            timeout: 10
+        )
+        #expect(result.stdout == "hi there")
+    }
+
+    /// Several blocking callers at once used to deadlock on machines with few cores.
+    @Test func runCommandConcurrentCallsFinish() async throws {
+        try await withThrowingTaskGroup(of: CommandResult.self) { group in
+            for i in 0..<12 {
+                group.addTask {
+                    try runCommand(executable: "/bin/echo", arguments: ["\(i)"], environment: nil, timeout: 10)
+                }
+            }
+            var count = 0
+            for try await result in group {
+                #expect(result.status == 0)
+                count += 1
+            }
+            #expect(count == 12)
+        }
     }
 
     @Test func runCommandLaunchFailureThrows() {

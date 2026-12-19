@@ -111,64 +111,174 @@ public func locateDocker(environmentPATH: String?, home: String, isExecutable: (
 }
 
 /// Runs a process to completion and captures its output. Blocking: call from a background queue.
-/// Throws `DockerError.timeout` if it had to be terminated; launch failures propagate.
+/// Throws `DockerError.timeout` if it had to be terminated (SIGTERM, then SIGKILL after 2 s); launch failures
+/// throw `POSIXError`.
+///
+/// Everything happens on the calling thread (posix_spawn, poll, waitpid). Waiting on work queued elsewhere
+/// (GCD, Foundation's process monitor) deadlocked when several callers blocked the few threads available.
 public func runCommand(
     executable: String,
     arguments: [String],
     environment: [String: String]?,
     timeout: TimeInterval
 ) throws -> CommandResult {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: executable)
-    process.arguments = arguments
-    if let environment { process.environment = environment }
-    let stdinPipe = Pipe()
-    let stdoutPipe = Pipe()
-    let stderrPipe = Pipe()
-    process.standardInput = stdinPipe
-    process.standardOutput = stdoutPipe
-    process.standardError = stderrPipe
+    let stdoutPipe = try makePipe()
+    let stderrPipe = try makePipe()
+    let stdinFD = open("/dev/null", O_RDONLY | O_CLOEXEC)
+    guard stdinFD >= 0 else { throw posixError() }
+    defer { close(stdinFD) }
 
-    try process.run()
-
-    let timedOut = TimeoutFlag()
-    let killer = DispatchWorkItem {
-        timedOut.set()
-        process.terminate()
+    let pid: pid_t
+    do {
+        defer {
+            close(stdoutPipe.write)
+            close(stderrPipe.write)
+        }
+        pid = try spawn(
+            executable: executable,
+            arguments: arguments,
+            environment: environment,
+            stdin: stdinFD,
+            stdout: stdoutPipe.write,
+            stderr: stderrPipe.write
+        )
+    } catch {
+        close(stdoutPipe.read)
+        close(stderrPipe.read)
+        throw error
     }
-    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
 
-    // Drain both pipes concurrently so a full stderr buffer cannot block the child.
-    let stderrBox = DataBox()
-    let group = DispatchGroup()
-    DispatchQueue.global(qos: .utility).async(group: group) {
-        stderrBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(timeout))
+    var killDeadline: ContinuousClock.Instant?
+    // A grandchild may keep the pipes open after the child is killed: stop reading 2 s after SIGKILL.
+    var abandonAt: ContinuousClock.Instant?
+    var timedOut = false
+    var outputs = [Data(), Data()]
+    var openFDs: [Int32?] = [stdoutPipe.read, stderrPipe.read]
+    defer { for fd in openFDs.compactMap({ $0 }) { close(fd) } }
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+
+    while openFDs.contains(where: { $0 != nil }) {
+        let now = clock.now
+        if !timedOut && now >= deadline {
+            timedOut = true
+            kill(pid, SIGTERM)
+            killDeadline = now.advanced(by: .seconds(2))
+        } else if let due = killDeadline, now >= due {
+            kill(pid, SIGKILL)
+            killDeadline = nil
+            abandonAt = now.advanced(by: .seconds(2))
+        } else if let abandonAt, now >= abandonAt {
+            break
+        }
+        let nextDue = killDeadline ?? abandonAt ?? deadline
+        let waitMs = Int32(clamping: max(1, (nextDue - now).components.seconds * 1000 + 1))
+
+        var pollFDs = openFDs.compactMap { $0 }.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+        let ready = poll(&pollFDs, nfds_t(pollFDs.count), min(waitMs, 1000))
+        if ready < 0 {
+            if errno == EINTR { continue }
+            throw posixError()
+        }
+        for p in pollFDs where p.revents != 0 {
+            guard let index = openFDs.firstIndex(of: p.fd) else { continue }
+            let count = read(p.fd, &buffer, buffer.count)
+            if count > 0 {
+                outputs[index].append(contentsOf: buffer[..<count])
+            } else if count == 0 {
+                close(p.fd)
+                openFDs[index] = nil
+            } else if errno != EINTR && errno != EAGAIN {
+                throw posixError()
+            }
+        }
     }
-    let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-    group.wait()
-    process.waitUntilExit()
-    killer.cancel()
-    try stdinPipe.fileHandleForWriting.close()
 
-    if timedOut.isSet { throw DockerError.timeout(seconds: timeout) }
+    // Pipes closed: the child exited or closed them itself. Bounded by the same timeout and kill rules.
+    var status: Int32 = 0
+    while true {
+        let result = waitpid(pid, &status, timedOut ? 0 : WNOHANG)
+        if result == pid { break }
+        if result < 0 {
+            if errno == EINTR { continue }
+            throw posixError()
+        }
+        if clock.now >= deadline {
+            timedOut = true
+            kill(pid, SIGKILL)
+        } else {
+            usleep(10_000)
+        }
+    }
+
+    if timedOut { throw DockerError.timeout(seconds: timeout) }
     return CommandResult(
-        stdout: String(decoding: stdoutData, as: UTF8.self),
-        stderr: String(decoding: stderrBox.data, as: UTF8.self),
-        status: process.terminationStatus
+        stdout: String(decoding: outputs[0], as: UTF8.self),
+        stderr: String(decoding: outputs[1], as: UTF8.self),
+        status: exitCode(status)
     )
 }
 
-private final class TimeoutFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-
-    func set() { lock.withLock { value = true } }
-    var isSet: Bool { lock.withLock { value } }
+/// Exit status for a normal exit, the signal number when killed by a signal.
+private func exitCode(_ status: Int32) -> Int32 {
+    let signal = status & 0x7f
+    return signal == 0 ? (status >> 8) & 0xff : signal
 }
 
-/// Written by one queue, read after `DispatchGroup.wait()`.
-private final class DataBox: @unchecked Sendable {
-    var data = Data()
+private func makePipe() throws -> (read: Int32, write: Int32) {
+    var fds: [Int32] = [0, 0]
+    guard pipe(&fds) == 0 else { throw posixError() }
+    for fd in fds { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+    return (fds[0], fds[1])
+}
+
+private func spawn(
+    executable: String,
+    arguments: [String],
+    environment: [String: String]?,
+    stdin: Int32,
+    stdout: Int32,
+    stderr: Int32
+) throws -> pid_t {
+    var actions: posix_spawn_file_actions_t?
+    posix_spawn_file_actions_init(&actions)
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    posix_spawn_file_actions_adddup2(&actions, stdin, STDIN_FILENO)
+    posix_spawn_file_actions_adddup2(&actions, stdout, STDOUT_FILENO)
+    posix_spawn_file_actions_adddup2(&actions, stderr, STDERR_FILENO)
+
+    var attributes: posix_spawnattr_t?
+    posix_spawnattr_init(&attributes)
+    defer { posix_spawnattr_destroy(&attributes) }
+    // Only fds 0-2 reach the child, so a concurrent spawn cannot inherit another call's pipes. Signal mask and
+    // dispositions start clean: an inherited blocked or ignored SIGTERM would make every timeout need SIGKILL.
+    var noSignals = sigset_t()
+    sigemptyset(&noSignals)
+    var allSignals = sigset_t()
+    sigfillset(&allSignals)
+    posix_spawnattr_setsigmask(&attributes, &noSignals)
+    posix_spawnattr_setsigdefault(&attributes, &allSignals)
+    posix_spawnattr_setflags(
+        &attributes,
+        Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)
+    )
+
+    let argv = ([executable] + arguments).map { strdup($0) } + [nil]
+    defer { for arg in argv { free(arg) } }
+    let envStrings = environment.map { env in env.map { strdup("\($0.key)=\($0.value)") } + [nil] }
+    defer { for entry in envStrings ?? [] { free(entry) } }
+
+    var pid: pid_t = 0
+    let rc =
+        envStrings.map { posix_spawn(&pid, executable, &actions, &attributes, argv, $0) }
+        ?? posix_spawn(&pid, executable, &actions, &attributes, argv, environ)
+    guard rc == 0 else { throw POSIXError(POSIXErrorCode(rawValue: rc) ?? .EIO) }
+    return pid
+}
+
+private func posixError() -> POSIXError {
+    POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
 }
 
 /// Thin wrapper over the docker CLI (the only shell-out in Montss; it is not used for sampling).
