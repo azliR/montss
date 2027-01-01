@@ -32,6 +32,11 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section("Screen lock") {
+                Toggle("Warn if an app keeps the screen on after locking", isOn: $store.settings.warnOnLock)
+                Toggle("Play an alarm sound", isOn: $store.settings.lockAlarmSound)
+                    .disabled(!store.settings.warnOnLock)
+            }
             Section("General") {
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in setLaunchAtLogin(on) }
@@ -53,7 +58,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 420, height: 470)
+        .frame(width: 420, height: 580)
     }
 
     private func setLaunchAtLogin(_ on: Bool) {

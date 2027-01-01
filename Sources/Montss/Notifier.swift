@@ -62,11 +62,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         post(identifier: identifier, title: title, body: body)
     }
 
-    private func post(identifier: String, title: String, body: String) {
+    /// Silent: SleepMonitor plays its own alarm.
+    func postScreenKeptOn(_ blockers: [SleepBlocker]) {
+        let names = blockers.map(\.label).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        post(
+            identifier: "screen-kept-on-\(UUID().uuidString)",
+            title: "The screen will stay on",
+            body: "\(names) \(blockers.count == 1 ? "is" : "are") keeping the screen on while it is locked.",
+            sound: nil
+        )
+    }
+
+    private func post(identifier: String, title: String, body: String, sound: UNNotificationSound? = .default) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
+        content.sound = sound
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         Task {
             do {

@@ -46,7 +46,9 @@ for developer machines, where the top of the list is often a dozen processes all
 - **Docker aware**: when the busy process is a VM host (Docker Desktop, OrbStack, Colima/Lima), Montss
   looks up which container is using the CPU and offers to stop it.
 - **Zombie count** with their parents, so you know who forgot to reap them.
-- **Settings**: thresholds and launch at login.
+- **Sleep blockers**: which apps keep the screen on or the Mac awake, why and for how long. Lock the screen
+  while an app still keeps it on and Montss warns you with a notification and an alarm.
+- **Settings**: thresholds, lock warning and launch at login.
 
 ## Light by design
 
