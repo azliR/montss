@@ -53,6 +53,21 @@ struct ProcessMathTests {
         #expect(value == 400)
     }
 
+    @Test func rankByNetworkListsActiveProcessesUnlessSearching() {
+        func usage(_ down: Double, _ up: Double, _ total: UInt64) -> ProcessNetworkUsage {
+            ProcessNetworkUsage(
+                speed: NetworkSpeed(downloadBytesPerSecond: down, uploadBytesPerSecond: up),
+                totalBytes: total
+            )
+        }
+        let rows = (1...4).map { row(pid: $0, name: "app\($0)") }
+        let network = [pid_t(1): usage(0, 0, 10), 2: usage(0, 0, 50), 3: usage(5, 10, 15)]
+        #expect(rankProcesses(rows, sort: .network, query: "", limit: 10, network: network).map(\.pid) == [3, 2, 1])
+        #expect(
+            rankProcesses(rows, sort: .network, query: "app", limit: 10, network: network).map(\.pid) == [3, 2, 1, 4]
+        )
+    }
+
     @Test func rankByCPUNilLastAndTieBreak() {
         let rows = [
             row(pid: 10, name: "zeta", cpu: 5),

@@ -2,16 +2,33 @@ import Foundation
 import MontssCore
 import Observation
 
-/// Owns one ProcessSampler on a private serial queue. `sampler` is only touched on `queue`.
+/// Owns one ProcessSampler and ProcessNetworkReader on a private serial queue; both are only touched on `queue`.
 final class ProcessScanner: @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.montss.process-scan", qos: .utility)
     private let sampler = ProcessSampler()
+    private let networkReader: ProcessNetworkReader
+
+    init() {
+        networkReader = ProcessNetworkReader(queue: queue)
+    }
 
     func scan(_ deliver: @escaping @MainActor @Sendable ([ProcessSample]) -> Void) {
         queue.async {
             let samples = self.sampler.sample()
             Task { @MainActor in deliver(samples) }
         }
+    }
+
+    func scanNetwork(_ deliver: @escaping @MainActor @Sendable (ProcessNetworkState) -> Void) {
+        queue.async {
+            self.networkReader.sample { state in
+                Task { @MainActor in deliver(state) }
+            }
+        }
+    }
+
+    func stop() {
+        queue.async { self.networkReader.stop() }
     }
 }
 
@@ -39,6 +56,7 @@ final class ProcessListModel {
     private(set) var hints: [pid_t: String] = [:]
     /// The process whose detail page is open; nil shows the list.
     private(set) var detail: ProcessDetail?
+    private(set) var network: ProcessNetworkState = .measuring
     private(set) var totalCount = 0
     private(set) var statusMessage: String?
     let currentUID = getuid()
@@ -72,7 +90,9 @@ final class ProcessListModel {
     func stop() {
         timer?.cancel()
         timer = nil
+        scanner?.stop()
         scanner = nil
+        network = .measuring
         all = []
         rows = []
         totalCount = 0
@@ -111,7 +131,14 @@ final class ProcessListModel {
     }
 
     private func scanNow() {
-        scanner?.scan { [weak self] samples in self?.apply(samples) }
+        guard let scanner else { return }
+        scanner.scan { [weak self] samples in self?.apply(samples) }
+        scanner.scanNetwork { [weak self, weak scanner] state in
+            // A late answer from a closed popover must not show up in the next one.
+            guard let self, let scanner, self.scanner === scanner else { return }
+            network = state
+            if sort == .network { recompute() }
+        }
     }
 
     private func apply(_ samples: [ProcessSample]) {
@@ -124,8 +151,16 @@ final class ProcessListModel {
         refreshDetail()
     }
 
+    /// nil (unknown) until measured, and always for other users' processes, which macOS does not report.
+    func networkSpeed(of row: ProcessSample) -> NetworkSpeed? {
+        guard case .ready(let usage) = network, row.uid == currentUID else { return nil }
+        return usage[row.pid]?.speed ?? NetworkSpeed(downloadBytesPerSecond: 0, uploadBytesPerSecond: 0)
+    }
+
     private func recompute() {
-        rows = rankProcesses(all, sort: sort, query: query, limit: Self.rowLimit)
+        var usage: [pid_t: ProcessNetworkUsage] = [:]
+        if case .ready(let current) = network { usage = current }
+        rows = rankProcesses(all, sort: sort, query: query, limit: Self.rowLimit, network: usage)
         var hints: [pid_t: String] = [:]
         for row in rows where row.uid == currentUID && isGenericRuntime(row.name) {
             let info = launchInfo(for: row)
