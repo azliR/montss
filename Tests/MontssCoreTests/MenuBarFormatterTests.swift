@@ -14,14 +14,38 @@ private func snap(
         memTotalBytes: 1,
         memUsedPercent: mem,
         pressurePercent: pressure,
-        pressureLevel: level
+        pressureLevel: level,
+        network: nil
     )
 }
 
 struct MenuBarFormatterTests {
     @Test func formatsRoundedIntegers() {
-        #expect(menuBarText(snap(cpu: 23.4, mem: 70.6)) == "CPU 23% \u{00B7} RAM 71%")
-        #expect(menuBarText(snap(cpu: 0, mem: 100)) == "CPU 0% · RAM 100%")
+        #expect(
+            menuBarText(snap(cpu: 23.4, mem: 70.6, pressure: 10))
+                == "CPU 23% · RAM 71%"
+        )
+    }
+
+    @Test func unknownValuesShowQuestionMarks() {
+        #expect(menuBarText(snap(cpu: 0, mem: 100)) == "CPU 0% · RAM 100% ?")
+    }
+
+    @Test(
+        arguments: [
+            (nil, "?"),
+            (0, "0 KB/s"),
+            (34_400, "34 KB/s"),
+            (999_499, "999 KB/s"),
+            (999_500, "1.0 MB/s"),
+            (9_940_000, "9.9 MB/s"),
+            (9_950_000, "10 MB/s"),
+            (118_000_000, "118 MB/s"),
+            (1_250_000_000, "1.2 GB/s"),
+        ] as [(Double?, String)]
+    )
+    func formatsSpeed(bytesPerSecond: Double?, expected: String) {
+        #expect(formatSpeed(bytesPerSecond) == expected)
     }
 
     @Test(
