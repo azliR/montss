@@ -5,7 +5,7 @@
 <h1 align="center">Montss</h1>
 
 <p align="center">
-  A tiny native macOS menu bar monitor for CPU, RAM and memory pressure,<br>
+  A tiny native macOS menu bar monitor for CPU, RAM, memory pressure and network speed,<br>
   with a process list that tells you what that <code>bun</code> or <code>node</code> actually is.
 </p>
 
@@ -25,17 +25,20 @@
 
 ## Why
 
-Activity Monitor is a window you have to open. Montss sits in the menu bar as `CPU 42% · RAM 71%`, turns
-yellow or red when memory pressure climbs, and one click shows what is eating your machine. It is built
+Activity Monitor is a window you have to open. Montss sits in the menu bar as `CPU 42% · RAM 71%` with upload
+and download speed stacked next to it, turns yellow or red when memory pressure climbs, and one click shows
+what is eating your machine. It is built
 for developer machines, where the top of the list is often a dozen processes all called `bun`, `node` or
 `python`: Montss shows which project and script each one runs.
 
 ## Features
 
-- **Menu bar readout**: CPU and RAM every 2 seconds, colored by memory pressure (yellow, then red at your
-  threshold).
+- **Menu bar readout**: CPU, RAM, download and upload speed every 2 seconds, colored by memory pressure
+  (yellow, then red at your threshold).
 - **Pressure notifications** when memory pressure turns critical, at most once every 10 minutes.
-- **Process list**: top 50 by CPU or memory, search by name or PID, force quit (SIGTERM, then SIGKILL if
+- **Network per process**: which of your apps are downloading or uploading right now, and how fast. macOS does
+  not report system processes, so those show `?`.
+- **Process list**: top 50 by CPU, memory or network, search by name or PID, force quit (SIGTERM, then SIGKILL if
   it ignores the request).
 - **Runtime hints**: `bun`, `node`, `deno`, `python`, `ruby`, `java` and shells show `folder · script`
   under their name, e.g. `api · test setup.ts`.
@@ -53,7 +56,8 @@ for developer machines, where the top of the list is often a dozen processes all
 ## Light by design
 
 - Native AppKit + SwiftUI, no dependencies, under 2 MB.
-- Reads everything through Mach, `sysctl` and `libproc`. It never shells out to `ps`, `top` or `vm_stat`.
+- Reads everything through Mach, `sysctl`, `libproc` and, for traffic per process, Apple's private
+  `NetworkStatistics` framework. It never shells out to `ps`, `top` or `vm_stat`.
 - Near 0 % CPU and about 18 MB of memory while it sits in the menu bar (around 40 MB once the process
   list has been opened). The process list is only sampled while the popover is open.
 - Values it cannot read show as `?`, never as a misleading zero.
