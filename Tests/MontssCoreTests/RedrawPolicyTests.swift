@@ -2,8 +2,18 @@ import Testing
 
 @testable import MontssCore
 
-private func state(_ cpu: Int, _ mem: Int, _ tier: AlertTier = .normal, pressure: Bool = true) -> DrawnState {
-    DrawnState(cpuPercent: cpu, memUsedPercent: mem, tier: tier, hasPressure: pressure)
+private func state(
+    _ cpu: Int,
+    _ mem: Int,
+    _ tier: AlertTier = .normal,
+    pressure: Bool = true,
+    network: NetworkSpeed? = nil
+) -> DrawnState {
+    DrawnState(cpuPercent: cpu, memUsedPercent: mem, tier: tier, hasPressure: pressure, network: network)
+}
+
+private func net(_ down: Double, _ up: Double) -> NetworkSpeed {
+    NetworkSpeed(downloadBytesPerSecond: down, uploadBytesPerSecond: up)
 }
 
 struct RedrawPolicyTests {
@@ -45,8 +55,22 @@ struct RedrawPolicyTests {
             memTotalBytes: 1,
             memUsedPercent: 70.4,
             pressurePercent: nil,
-            pressureLevel: nil
+            pressureLevel: nil,
+            network: net(5, 6)
         )
-        #expect(DrawnState(s, tier: .warning) == state(24, 70, .warning, pressure: false))
+        #expect(DrawnState(s, tier: .warning) == state(24, 70, .warning, pressure: false, network: net(5, 6)))
+    }
+
+    @Test func networkChangeRedrawsOnlyWhenNoticeable() {
+        func redraws(_ last: NetworkSpeed?, _ next: NetworkSpeed?) -> Bool {
+            shouldRedraw(last: state(10, 50, network: last), next: state(10, 50, network: next))
+        }
+        #expect(redraws(nil, net(0, 0)))
+        #expect(redraws(net(0, 0), nil))
+        #expect(!redraws(net(2_000, 0), net(9_000, 5_000)))
+        #expect(redraws(net(0, 0), net(10_000, 0)))
+        #expect(redraws(net(0, 0), net(0, 10_000)))
+        #expect(!redraws(net(5_000_000, 0), net(5_400_000, 0)))
+        #expect(redraws(net(5_000_000, 0), net(0, 0)))
     }
 }

@@ -1,9 +1,10 @@
 import Darwin
 
-/// Samples system-wide CPU, memory and memory pressure through Mach and sysctl APIs (no shell-outs).
+/// Samples system-wide CPU, memory, memory pressure and network speed through Mach and sysctl APIs (no shell-outs).
 /// Not thread-safe: call `sample()` from one queue.
 public final class SystemSampler {
     private var previousTicks: [CPUTicks] = []
+    private let networkSampler = NetworkSampler()
     private let host = mach_host_self()
     private let pageSize: UInt64
     private let memTotalBytes: UInt64
@@ -42,7 +43,8 @@ public final class SystemSampler {
             memTotalBytes: memTotalBytes,
             memUsedPercent: min(Double(used) / Double(memTotalBytes) * 100, 100),
             pressurePercent: pressureFree.map { 100 - Double($0) },
-            pressureLevel: levelRaw.flatMap(pressureLevel(fromKernel:))
+            pressureLevel: levelRaw.flatMap(pressureLevel(fromKernel:)),
+            network: networkSampler.sample()
         )
     }
 

@@ -43,7 +43,7 @@ public struct ProcessSample: Sendable, Equatable, Identifiable {
 }
 
 public enum ProcessSort: Sendable {
-    case cpu, memory
+    case cpu, memory, network
 }
 
 public enum KillOutcome: Sendable, Equatable {

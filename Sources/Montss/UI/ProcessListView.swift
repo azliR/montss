@@ -36,6 +36,12 @@ struct ProcessListView: View {
             columnHeader
             Divider()
             content
+            if model.sort == .network {
+                Text("macOS only reports your own processes, not system ones.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            }
             Divider()
             footer
         }
@@ -53,10 +59,11 @@ struct ProcessListView: View {
             Picker("Sort", selection: $model.sort) {
                 Text("CPU").tag(ProcessSort.cpu)
                 Text("Memory").tag(ProcessSort.memory)
+                Text("Network").tag(ProcessSort.network)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 160)
+            .frame(width: 230)
             Spacer()
             Text("\(model.totalCount) processes")
                 .font(.caption)
@@ -78,9 +85,9 @@ struct ProcessListView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("PID")
                 .frame(width: 52, alignment: .trailing)
-            Text("CPU")
-                .frame(width: 56, alignment: .trailing)
-            Text("Memory")
+            Text(model.sort == .network ? "Download" : "CPU")
+                .frame(width: model.sort == .network ? 72 : 56, alignment: .trailing)
+            Text(model.sort == .network ? "Upload" : "Memory")
                 .frame(width: 72, alignment: .trailing)
             Spacer()
                 .frame(width: 20)
@@ -92,10 +99,21 @@ struct ProcessListView: View {
         .padding(.vertical, 4)
     }
 
+    private var emptyMessage: String? {
+        if model.sort == .network, case .unavailable(let reason) = model.network {
+            return "Network usage per process is not available.\n\(reason)"
+        }
+        guard model.rows.isEmpty else { return nil }
+        if !model.query.isEmpty { return "No matching processes" }
+        guard model.sort == .network else { return nil }
+        return model.network == .measuring ? "Measuring…" : "No network activity since you opened this list"
+    }
+
     @ViewBuilder
     private var content: some View {
-        if model.rows.isEmpty && !model.query.isEmpty {
-            Text("No matching processes")
+        if let message = emptyMessage {
+            Text(message)
+                .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -156,12 +174,22 @@ struct ProcessListView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 52, alignment: .trailing)
-                Text(formatCPUPercent(row.cpuPercent))
-                    .monospacedDigit()
-                    .frame(width: 56, alignment: .trailing)
-                Text(formatMemory(row.memoryBytes))
-                    .monospacedDigit()
-                    .frame(width: 72, alignment: .trailing)
+                if model.sort == .network {
+                    let speed = model.networkSpeed(of: row)
+                    Text(formatSpeed(speed?.downloadBytesPerSecond))
+                        .monospacedDigit()
+                        .frame(width: 72, alignment: .trailing)
+                    Text(formatSpeed(speed?.uploadBytesPerSecond))
+                        .monospacedDigit()
+                        .frame(width: 72, alignment: .trailing)
+                } else {
+                    Text(formatCPUPercent(row.cpuPercent))
+                        .monospacedDigit()
+                        .frame(width: 56, alignment: .trailing)
+                    Text(formatMemory(row.memoryBytes))
+                        .monospacedDigit()
+                        .frame(width: 72, alignment: .trailing)
+                }
                 Button {
                     model.confirmingPID = row.pid
                 } label: {

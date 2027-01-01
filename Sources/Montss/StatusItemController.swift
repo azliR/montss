@@ -2,7 +2,7 @@ import AppKit
 import MontssCore
 import SwiftUI
 
-/// Owns the menu bar item: samples every 2 s, renders "CPU n% · RAM n%" colored by memory pressure,
+/// Owns the menu bar item: samples every 2 s, renders CPU, RAM and network speed colored by memory pressure,
 /// and toggles the process list popover on click.
 @MainActor
 final class StatusItemController: NSObject, NSPopoverDelegate {
@@ -40,6 +40,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     /// Click behavior: the status item toggles a transient popover with the live process list.
     private func configureInteraction() {
+        statusItem.button?.imagePosition = .imageTrailing
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover(_:))
         let popover = NSPopover()
@@ -87,8 +88,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         // Each title change makes AppKit re-snapshot the status item (~20 ms), so skip small jitter.
         guard shouldRedraw(last: lastDrawn, next: next) else { return }
         lastDrawn = next
-        let text = menuBarText(snapshot) + (next.hasPressure ? "" : " ?")
-        render(text: text, tier: tier)
+        render(text: menuBarText(snapshot), tier: tier)
+        statusItem.button?.image = networkSpeedImage(snapshot.network)
     }
 
     private func render(text: String, tier: AlertTier) {

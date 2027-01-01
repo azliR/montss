@@ -9,17 +9,28 @@ public func processCPUPercent(previousCPUTimeNs: UInt64, currentCPUTimeNs: UInt6
 }
 
 /// Filter by case-insensitive substring on name OR exact pid string, sort descending by key (nil sorts last,
-/// ties by name then pid), then take `limit`.
-public func rankProcesses(_ rows: [ProcessSample], sort: ProcessSort, query: String, limit: Int) -> [ProcessSample] {
+/// ties by name then pid), then take `limit`. Sorting by network uses speed, then total bytes, and without a query
+/// lists only processes in `network`.
+public func rankProcesses(
+    _ rows: [ProcessSample],
+    sort: ProcessSort,
+    query: String,
+    limit: Int,
+    network: [pid_t: ProcessNetworkUsage] = [:]
+) -> [ProcessSample] {
     let trimmed = query.trimmingCharacters(in: .whitespaces)
     let filtered =
         trimmed.isEmpty
-        ? rows
+        ? (sort == .network ? rows.filter { network[$0.pid] != nil } : rows)
         : rows.filter { $0.name.localizedCaseInsensitiveContains(trimmed) || String($0.pid) == trimmed }
-    func key(_ row: ProcessSample) -> Double? {
+    func key(_ row: ProcessSample) -> (Double, Double)? {
         switch sort {
-        case .cpu: row.cpuPercent
-        case .memory: row.memoryBytes.map(Double.init)
+        case .cpu: row.cpuPercent.map { ($0, 0) }
+        case .memory: row.memoryBytes.map { (Double($0), 0) }
+        case .network:
+            network[row.pid].map {
+                ($0.speed.downloadBytesPerSecond + $0.speed.uploadBytesPerSecond, Double($0.totalBytes))
+            }
         }
     }
     let sorted = filtered.sorted { a, b in
