@@ -5,6 +5,7 @@ import SwiftUI
 struct ProcessListView: View {
     @Bindable var model: ProcessListModel
     let monitor: RunawayMonitor
+    let sleepMonitor: SleepMonitor
     let openSettings: () -> Void
     @State private var hoveredPID: pid_t?
 
@@ -31,6 +32,11 @@ struct ProcessListView: View {
             if !monitor.flagged.isEmpty || monitor.docker != .idle {
                 RunawaySection(monitor: monitor, onShow: { pid in model.query = String(pid) })
                 Divider()
+            }
+            if sleepMonitor.blockers != [] {
+                SleepSection(blockers: sleepMonitor.blockers, onShow: { pid in model.query = String(pid) })
+                Divider()
+                    .padding(.bottom, 8)
             }
             searchField
             columnHeader
@@ -73,8 +79,7 @@ struct ProcessListView: View {
     }
 
     private var searchField: some View {
-        TextField("Search name or PID", text: $model.query)
-            .textFieldStyle(.roundedBorder)
+        SearchField(placeholder: "Search name or PID", text: $model.query)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
     }

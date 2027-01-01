@@ -24,4 +24,12 @@ struct ProcessFormatTests {
                 == ByteCountFormatter.string(fromByteCount: Int64(halfGB), countStyle: .memory)
         )
     }
+
+    @Test func elapsed() {
+        #expect(formatElapsed(-5) == "<1m")
+        #expect(formatElapsed(59) == "<1m")
+        #expect(formatElapsed(42 * 60) == "42m")
+        #expect(formatElapsed(9 * 3600 + 10 * 60) == "9h 10m")
+        #expect(formatElapsed(65 * 3600) == "2d 17h")
+    }
 }

@@ -11,6 +11,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     let settingsStore: SettingsStore
     let notifier: Notifier
     let monitor: RunawayMonitor
+    let sleepMonitor: SleepMonitor
     private let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
     private let processModel = ProcessListModel()
     private lazy var settingsWindow = SettingsWindowController(store: settingsStore, notifier: notifier)
@@ -19,10 +20,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var timer: DispatchSourceTimer?
     private var lastDrawn: DrawnState?
 
-    init(settings: SettingsStore, notifier: Notifier, monitor: RunawayMonitor) {
+    init(settings: SettingsStore, notifier: Notifier, monitor: RunawayMonitor, sleepMonitor: SleepMonitor) {
         settingsStore = settings
         self.notifier = notifier
         self.monitor = monitor
+        self.sleepMonitor = sleepMonitor
         super.init()
     }
 
@@ -49,6 +51,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             rootView: ProcessListView(
                 model: processModel,
                 monitor: monitor,
+                sleepMonitor: sleepMonitor,
                 openSettings: { [weak self] in self?.showSettings() }
             )
         )
@@ -62,6 +65,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             popover.performClose(nil)
         } else {
             processModel.start()
+            sleepMonitor.popoverOpened()
             NSApp.activate()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
@@ -70,6 +74,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             processModel.stop()
+            sleepMonitor.popoverClosed()
         }
     }
 

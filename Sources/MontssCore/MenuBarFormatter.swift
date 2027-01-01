@@ -5,11 +5,19 @@ public struct MontssSettings: Sendable, Equatable {
     /// Per-core scale, same as ProcessSample.cpuPercent.
     public var runawayCPUPercent: Double = 90
     public var runawayMinutes: Double = 5
+    /// Warn when the screen gets locked while an app keeps it on.
+    public var warnOnLock: Bool = true
+    public var lockAlarmSound: Bool = true
 
-    public init(pressureThresholdPercent: Double = 80, runawayCPUPercent: Double = 90, runawayMinutes: Double = 5) {
+    public init(
+        pressureThresholdPercent: Double = 80, runawayCPUPercent: Double = 90, runawayMinutes: Double = 5,
+        warnOnLock: Bool = true, lockAlarmSound: Bool = true
+    ) {
         self.pressureThresholdPercent = pressureThresholdPercent
         self.runawayCPUPercent = runawayCPUPercent
         self.runawayMinutes = runawayMinutes
+        self.warnOnLock = warnOnLock
+        self.lockAlarmSound = lockAlarmSound
     }
 }
 
